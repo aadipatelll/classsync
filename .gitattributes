@@ -1,4 +1,4 @@
-* text=auto
+* text=auto eol=lf
 # Unix scripts must keep LF even on Windows checkouts, or they fail inside Linux containers.
 mvnw text eol=lf
 *.sh text eol=lf

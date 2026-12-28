@@ -1,0 +1,39 @@
+package com.classsync.course;
+
+import java.util.List;
+import java.util.Optional;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+
+public interface CourseRepository extends JpaRepository<Course, Long> {
+
+    /** Always look up by owner too, so a course ID from another student is simply "not found". */
+    Optional<Course> findByIdAndStudentId(Long id, Long studentId);
+
+    List<Course> findByStudentId(Long studentId);
+
+    /**
+     * Finds each overlapping pair once. "a" is the course that starts first, so the two overlap exactly
+     * when "b" starts before "a" ends. The ID breaks ties when both start at the same time.
+     * Both bounds on b.start_time let PostgreSQL use one narrow range of idx_courses_student_day_start.
+     */
+    @Query(value = """
+            SELECT a.id AS "firstId", b.id AS "secondId"
+            FROM courses a
+            JOIN courses b
+              ON b.student_id = a.student_id
+             AND b.day = a.day
+             AND b.start_time >= a.start_time
+             AND b.start_time < a.end_time
+             AND (b.start_time > a.start_time OR b.id > a.id)
+            WHERE a.student_id = :studentId
+            ORDER BY a.id, b.id
+            """, nativeQuery = true)
+    List<OverlappingPair> findOverlaps(long studentId);
+
+    interface OverlappingPair {
+        Long getFirstId();
+
+        Long getSecondId();
+    }
+}
