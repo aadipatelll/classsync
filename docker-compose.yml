@@ -30,5 +30,38 @@ services:
       timeout: 3s
       retries: 30
 
+  backend:
+    build:
+      context: ./backend
+      secrets: [extra_ca]
+    environment:
+      # Development settings with a public signing key and admin password. Do not deploy this file as it is.
+      SPRING_PROFILES_ACTIVE: dev
+      DB_URL: jdbc:postgresql://postgres:5432/classsync
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/actuator/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  frontend:
+    build:
+      context: ./frontend
+      secrets: [extra_ca]
+    ports: ["127.0.0.1:5180:8080"]
+    depends_on:
+      backend: { condition: service_healthy }
+
+secrets:
+  extra_ca:
+    # Empty by default. Set EXTRA_CA_FILE in .env only if antivirus or a proxy inspects your HTTPS traffic.
+    file: ${EXTRA_CA_FILE:-./certs/none.pem}
+
 volumes:
   postgres-data:

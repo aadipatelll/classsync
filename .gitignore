@@ -12,4 +12,4 @@ playwright-report/
 
 # Local-only root certificates (see "Behind antivirus or a proxy" in the README).
 certs/*
-!certs/.gitkeep
+!certs/none.pem
