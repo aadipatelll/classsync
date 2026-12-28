@@ -121,7 +121,7 @@ test("a second editor is told to reload instead of overwriting", async ({ page, 
   await expect(calendar.getByRole("button", { name: /Saved first/ })).toBeVisible();
 });
 
-test("check a course from a screenshot, then add it", async ({ page, request }) => {
+test("import a course from an image", async ({ page, request }) => {
   const student = await createStudent(request);
   await addCourse(request, student, "CS101", "10:00", "11:00"); // on Monday
 
@@ -135,7 +135,7 @@ test("check a course from a screenshot, then add it", async ({ page, request }) 
   const screenshot = await page.screenshot();
 
   await openSchedule(page, student);
-  const panel = page.getByRole("region", { name: "Check a course from a screenshot" });
+  const panel = page.getByRole("region", { name: "Import from image" });
   await page.getByTestId("screenshot-file").setInputFiles({ name: "course.png", mimeType: "image/png", buffer: screenshot });
 
   await expect(panel.getByLabel("Course code")).toHaveValue("MATH 210");

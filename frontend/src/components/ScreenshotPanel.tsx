@@ -36,11 +36,11 @@ export function ScreenshotPanel({ studentId, onAdded }: { studentId: number; onA
       if (thisRead !== latestRead.current) return;
       setDraft(found);
       if (found.meetings.length === 0) {
-        setMessage({ kind: "error", text: "No days and times found. Try a sharper screenshot, or add them below." });
+        setMessage({ kind: "error", text: "No meeting times were detected. Try a clearer image or enter them manually." });
       }
     } catch {
       if (thisRead === latestRead.current) {
-        setMessage({ kind: "error", text: "This image could not be read. Use a PNG, JPG or WebP screenshot." });
+        setMessage({ kind: "error", text: "This image could not be processed. Supported formats are PNG, JPG and WebP." });
       }
     } finally {
       if (thisRead === latestRead.current) setReading(false);
@@ -99,13 +99,13 @@ export function ScreenshotPanel({ studentId, onAdded }: { studentId: number; onA
 
   const clashes = checks?.filter((c) => c.conflicts.length > 0) ?? [];
   return (
-    <section className="card screenshot" aria-label="Check a course from a screenshot">
+    <section className="card screenshot" aria-label="Import from image">
       <div className="panel-head">
         <div>
-          <h2>Check a course from a screenshot</h2>
+          <h2>Import from image</h2>
           <p className="muted">
-            Paste a screenshot of a course with Ctrl+V, or choose an image, to see if it fits this schedule. The image
-            stays in your browser.
+            Upload or paste (Ctrl+V) a screenshot of a course listing. Details are extracted for your review, then checked
+            for schedule conflicts.
           </p>
         </div>
         <input
@@ -121,14 +121,14 @@ export function ScreenshotPanel({ studentId, onAdded }: { studentId: number; onA
           }}
         />
         <button onClick={() => fileInput.current?.click()} disabled={reading}>
-          {reading ? "Reading…" : "Choose image"}
+          {reading ? "Processing…" : "Choose image"}
         </button>
       </div>
 
-      {preview && <img src={preview} alt="Your screenshot" />}
+      {preview && <img src={preview} alt="Uploaded course listing" />}
       {draft && (
         <form className="draft" onSubmit={check}>
-          <p className="muted">Compare this with your screenshot and fix anything that was misread.</p>
+          <p className="muted">Review the extracted details and correct any errors.</p>
           <div className="row">
             <Field
               label="Course code"
