@@ -1,5 +1,7 @@
 package com.classsync.course;
 
+import java.time.DayOfWeek;
+import java.time.LocalTime;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -31,6 +33,14 @@ public interface CourseRepository extends JpaRepository<Course, Long> {
             ORDER BY a.id, b.id
             """, nativeQuery = true)
     List<OverlappingPair> findOverlaps(long studentId);
+
+    /** Saved courses that a possible meeting would overlap. Touching ends (10:00 and 10:00) do not count. */
+    @Query("""
+            SELECT c FROM Course c
+            WHERE c.studentId = :studentId AND c.day = :day AND c.startTime < :end AND c.endTime > :start
+            ORDER BY c.startTime, c.id
+            """)
+    List<Course> findOverlapping(long studentId, DayOfWeek day, LocalTime start, LocalTime end);
 
     interface OverlappingPair {
         Long getFirstId();

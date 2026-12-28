@@ -3,6 +3,7 @@ package com.classsync.course;
 import com.classsync.common.ApiException;
 import com.classsync.user.Role;
 import com.classsync.user.UserRepository;
+import java.util.List;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
@@ -42,10 +43,38 @@ public class CourseService {
 
     @Transactional
     public CourseResponse create(long studentId, CourseInput input) {
-        if (!users.existsByIdAndRole(studentId, Role.STUDENT)) {
-            throw ApiException.notFound("Student");
-        }
+        requireStudent(studentId);
         return save(new Course(studentId, input));
+    }
+
+    /** Tries out meetings against the saved schedule without changing anything. */
+    @Transactional(readOnly = true)
+    public List<MeetingCheck> checkConflicts(long studentId, List<CourseInput> meetings) {
+        requireStudent(studentId);
+        return meetings.stream()
+                .map(meeting -> new MeetingCheck(
+                        meeting,
+                        courses
+                                .findOverlapping(studentId, meeting.day(), meeting.startTime(), meeting.endTime())
+                                .stream()
+                                .map(CourseResponse::from)
+                                .toList()))
+                .toList();
+    }
+
+    /** One transaction, so a course is never added with only some of its meetings. */
+    @Transactional
+    public List<CourseResponse> createAll(long studentId, List<CourseInput> meetings) {
+        requireStudent(studentId);
+        try {
+            List<Course> saved = courses.saveAllAndFlush(
+                    meetings.stream().map(meeting -> new Course(studentId, meeting)).toList());
+            changes.record(studentId);
+            return saved.stream().map(CourseResponse::from).toList();
+        } catch (DataIntegrityViolationException e) {
+            throw ApiException.conflict(
+                    "DUPLICATE_COURSE", "This course is already in the schedule at one of these times. Nothing was added.");
+        }
     }
 
     @Transactional
@@ -60,6 +89,12 @@ public class CourseService {
         courses.delete(findAtVersion(studentId, courseId, expectedVersion));
         courses.flush();
         changes.record(studentId);
+    }
+
+    private void requireStudent(long studentId) {
+        if (!users.existsByIdAndRole(studentId, Role.STUDENT)) {
+            throw ApiException.notFound("Student");
+        }
     }
 
     /**

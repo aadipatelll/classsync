@@ -125,6 +125,47 @@ class CourseIT extends IntegrationTest {
                 .andExpect(jsonPath("$.code").value("DUPLICATE_COURSE"));
     }
 
+    @Test
+    void checksAPossibleCourseWithoutSavingIt() throws Exception {
+        Account student = newStudent();
+        addCourse(student, "CS1", "TUESDAY", "13:00", "14:00");
+        addCourse(student, "CS2", "THURSDAY", "12:30", "13:30");
+
+        String request = meetings(
+                course("CMPE 472", "Health AI", "TUESDAY", "12:30", "13:30"), // overlaps CS1
+                course("CMPE 472", "Health AI", "THURSDAY", "11:30", "12:30")); // ends as CS2 starts
+        JsonNode checks = body(postAs(student, "/api/students/" + student.id() + "/conflict-check", request)
+                .andExpect(status().isOk()));
+
+        assertThat(checks.at("/0/conflicts").findValuesAsText("code")).containsExactly("CS1");
+        assertThat(checks.at("/1/conflicts")).isEmpty();
+        assertThat(schedule(student).get("courses")).hasSize(2);
+    }
+
+    @Test
+    void addsAllMeetingsOrNone() throws Exception {
+        Account student = newStudent();
+        String batch = coursesPath(student) + "/batch";
+        String tuesday = course("CMPE 472", "Health AI", "TUESDAY", "12:30", "13:30");
+        String friday = course("CMPE 472", "Health AI", "FRIDAY", "13:30", "14:30");
+        assertThat(schedule(student).get("courses")).isEmpty(); // fills the cache, which the batch must clear
+
+        postAs(student, batch, meetings(friday)).andExpect(status().isCreated());
+        postAs(student, batch, meetings(tuesday, friday))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DUPLICATE_COURSE"));
+        assertThat(schedule(student).get("courses").findValuesAsText("day")).containsExactly("FRIDAY");
+
+        postAs(student, batch, meetings()).andExpect(status().isBadRequest());
+        postAs(student, batch, meetings(course("X", "X", "MONDAY", "10:00", "09:00")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors[0].field").value("meetings[0].endTime"));
+    }
+
+    private static String meetings(String... courses) {
+        return "{\"meetings\": [" + String.join(",", courses) + "]}";
+    }
+
     private static CourseInput input(String title) {
         return new CourseInput("CS1", title, DayOfWeek.MONDAY, LocalTime.of(9, 0), LocalTime.of(10, 0), null);
     }

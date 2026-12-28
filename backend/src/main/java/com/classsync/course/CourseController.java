@@ -4,6 +4,7 @@ import com.classsync.auth.CanAccessStudent;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -39,6 +40,20 @@ public class CourseController {
     @Operation(summary = "Add a course", description = "Overlapping courses are allowed and reported as conflicts.")
     public CourseResponse create(@PathVariable Long studentId, @Valid @RequestBody CourseInput input) {
         return courses.create(studentId, input);
+    }
+
+    @PostMapping("/courses/batch")
+    @ResponseStatus(HttpStatus.CREATED)
+    @Operation(summary = "Add all meetings of a course", description = "Adds every meeting, or none if one fails.")
+    public List<CourseResponse> createAll(@PathVariable Long studentId, @Valid @RequestBody MeetingsRequest request) {
+        return courses.createAll(studentId, request.meetings());
+    }
+
+    @PostMapping("/conflict-check")
+    @Operation(summary = "Check whether a course would fit", description = "Saves nothing.")
+    public List<MeetingCheck> checkConflicts(
+            @PathVariable Long studentId, @Valid @RequestBody MeetingsRequest request) {
+        return courses.checkConflicts(studentId, request.meetings());
     }
 
     @PutMapping("/courses/{courseId}")

@@ -27,6 +27,9 @@ class AccessControlIT extends IntegrationTest {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
         postAs(other, student + "/courses", COURSE).andExpect(status().isForbidden());
+        String meetings = "{\"meetings\": [" + COURSE + "]}";
+        postAs(other, student + "/courses/batch", meetings).andExpect(status().isForbidden());
+        postAs(other, student + "/conflict-check", meetings).andExpect(status().isForbidden());
         putAs(other, coursePath, COURSE).andExpect(status().isForbidden());
         deleteAs(other, coursePath).andExpect(status().isForbidden());
         uploadAs(other, owner.id(), "code\nX").andExpect(status().isForbidden());
