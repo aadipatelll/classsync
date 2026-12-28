@@ -142,6 +142,7 @@ test("import a course from an image", async ({ page, request }) => {
   await expect(panel.getByLabel("Course title")).toHaveValue("Linear Algebra");
   const monday = panel.getByRole("group", { name: "Meeting 1" });
   await expect(monday.getByLabel("Starts")).toHaveValue("10:30");
+  await expect(monday.getByLabel("Room")).toHaveValue("SMITH RM204");
   await expect(panel.getByRole("group", { name: "Meeting 2" }).getByLabel("Starts")).toHaveValue("13:30");
 
   await panel.getByRole("button", { name: "Check for conflicts" }).click();

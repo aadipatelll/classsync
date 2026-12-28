@@ -37,6 +37,9 @@ export function parseCourseText(text: string): CourseDraft {
   let daysUsed = false;
 
   for (const line of lines) {
+    // A room centered in its table cell is read as its own line, between the day and the time.
+    if (days.length > 0 && !daysUsed && !location) location = findRoom(line);
+
     for (const match of line.matchAll(new RegExp(`${TIME_RANGE}|${DAY_NAME}|${DAY_PAIRS}`, "gi"))) {
       if (match[1] === undefined) {
         if (daysUsed) {
@@ -84,8 +87,9 @@ function to24Hour(hourText = "", minuteText = "", half?: string): string | null 
 }
 
 function findRoom(line: string): string {
+  const firstDay = line.search(new RegExp(`${DAY_NAME}|${DAY_PAIRS}`, "i"));
   const afterDaysAndTimes = line
-    .slice(line.search(new RegExp(`${DAY_NAME}|${DAY_PAIRS}`, "i")))
+    .slice(Math.max(0, firstDay))
     .replace(new RegExp(`${TIME_RANGE}|${DAY_NAME}|${DAY_PAIRS}`, "gi"), " ");
   const room = afterDaysAndTimes.match(ROOM)?.[0].replace(/\s+/g, " ") ?? "";
   return room.startsWith("Open Seats") ? "" : room;

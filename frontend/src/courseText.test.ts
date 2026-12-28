@@ -30,6 +30,12 @@ Friday JEFFERY RM126 Doe, Jane
     });
   });
 
+  it("finds a room that is on its own line or next to the time", () => {
+    const rooms = (text: string) => parseCourseText(text).meetings.map((m) => m.location);
+    expect(rooms("Tuesday\nSMITH RM204 Doe, Jane\n1:30PM to 2:30PM\nFriday\n9:30AM to 10:30AM")).toEqual(["SMITH RM204", ""]);
+    expect(rooms("Tuesday\n1:30PM to 2:30PM SMITH RM204")).toEqual(["SMITH RM204"]);
+  });
+
   it("reads several days that share one time", () => {
     const draft = parseCourseText("CS101 - Intro to Computing\nMoWeFr 10:00AM - 11:20AM Dupuis Hall 217");
     expect(draft).toMatchObject({ code: "CS 101", title: "Intro to Computing" });
