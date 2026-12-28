@@ -1,7 +1,7 @@
 import type { Course, Schedule } from "../api";
 import { dayName, placeCourses, toMinutes, visibleDays, visibleHours } from "../calendar";
 
-const HOUR_HEIGHT = 52; // px
+const HOUR_HEIGHT = 72; // px
 const TINTS = 6;
 
 /** The same course code always gets the same color. */
