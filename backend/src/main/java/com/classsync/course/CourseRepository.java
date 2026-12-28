@@ -15,7 +15,8 @@ public interface CourseRepository extends JpaRepository<Course, Long> {
     /**
      * Finds each overlapping pair once. "a" is the course that starts first, so the two overlap exactly
      * when "b" starts before "a" ends. The ID breaks ties when both start at the same time.
-     * Both bounds on b.start_time let PostgreSQL use one narrow range of idx_courses_student_day_start.
+     * idx_courses_student_day_start finds the student's rows without scanning the table, and its remaining columns
+     * match the join (equal day, then a range of start_time). See the README for measured query plans.
      */
     @Query(value = """
             SELECT a.id AS "firstId", b.id AS "secondId"

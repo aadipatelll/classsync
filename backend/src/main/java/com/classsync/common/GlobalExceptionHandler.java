@@ -14,6 +14,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.web.firewall.RequestRejectedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -50,6 +51,12 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(AccessDeniedException.class)
     ResponseEntity<Object> handleAccessDenied(HttpServletRequest request) {
         return respond(HttpStatus.FORBIDDEN, "FORBIDDEN", "You do not have access to this resource.", request);
+    }
+
+    /** Spring Security's firewall checks header values lazily, so a malformed one can surface inside a controller. */
+    @ExceptionHandler(RequestRejectedException.class)
+    ResponseEntity<Object> handleRejectedByFirewall(HttpServletRequest request) {
+        return respond(HttpStatus.BAD_REQUEST, "BAD_REQUEST", "The request contains invalid characters.", request);
     }
 
     /** Log the details for us, but never send internals such as SQL or class names to the client. */

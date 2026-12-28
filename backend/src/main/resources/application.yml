@@ -42,6 +42,9 @@ management:
         enabled: true
 
 logging:
+  level:
+    # Logs constraint violations with the row's values, such as email addresses. We handle those errors ourselves.
+    org.hibernate.engine.jdbc.spi.SqlExceptionHelper: "OFF"
   structured:
     format:
       # One JSON object per line, including everything in the MDC (such as requestId).
