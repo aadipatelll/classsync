@@ -1,0 +1,7 @@
+# Local development only. These values are public, so never activate this profile on a real server.
+classsync:
+  jwt:
+    secret: ${JWT_SECRET:local-development-only-signing-key-0123456789}
+  admin:
+    email: ${ADMIN_EMAIL:admin@classsync.dev}
+    password: ${ADMIN_PASSWORD:admin-dev-password}

@@ -1,0 +1,15 @@
+target/
+node_modules/
+dist/
+*.tsbuildinfo
+test-results/
+playwright-report/
+.env
+.idea/
+.vscode/
+*.iml
+.DS_Store
+
+# Local-only root certificates (see "Behind antivirus or a proxy" in the README).
+certs/*
+!certs/.gitkeep

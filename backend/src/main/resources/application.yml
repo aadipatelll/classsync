@@ -1,0 +1,67 @@
+spring:
+  application:
+    name: classsync
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5433/classsync}
+    username: ${DB_USERNAME:classsync}
+    password: ${DB_PASSWORD:classsync}
+  jpa:
+    # Flyway owns the schema. Hibernate only checks that the entities match it.
+    hibernate:
+      ddl-auto: validate
+    # Do not keep a DB connection open while the response is being written.
+    open-in-view: false
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6380}
+      # Short timeouts: a slow cache must not be worse than having no cache.
+      timeout: 1s
+      connect-timeout: 1s
+  servlet:
+    multipart:
+      max-file-size: 1MB
+      max-request-size: 2MB
+  jackson:
+    default-property-inclusion: always
+
+server:
+  port: ${PORT:8080}
+  # Use X-Forwarded-For for the client IP, but only when the direct caller is on a private network (our nginx).
+  forward-headers-strategy: native
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+logging:
+  structured:
+    format:
+      # One JSON object per line, including everything in the MDC (such as requestId).
+      console: logstash
+
+classsync:
+  jwt:
+    # No default on purpose: the app must not start with a guessable signing key.
+    secret: ${JWT_SECRET}
+    ttl: 1h
+  login-rate-limit:
+    max-attempts: 10
+    window: 1m
+  schedule-cache:
+    ttl: 10m
+  imports:
+    threads: 2
+    queue-capacity: 100
+    sweep-interval: 30s
+  admin:
+    # Optional: when both are set, this admin account is created at startup if it does not exist.
+    email: ${ADMIN_EMAIL:}
+    password: ${ADMIN_PASSWORD:}
