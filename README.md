@@ -9,8 +9,12 @@ can see every student and the full import history.
 The focus is the backend: transactional background jobs, optimistic locking, a cache that cannot serve stale data,
 and tests that prove each of those against real PostgreSQL and Redis.
 
-<!-- Screenshot: replace docs/screenshot.png to update this image. -->
 ![Weekly calendar with a time conflict between two Monday courses](docs/screenshot.png)
+
+**Import from image:** paste a screenshot of a course listing, review what was read, and see what it overlaps before
+adding it.
+
+![A course read from a screenshot, with a warning that it overlaps a Tuesday course](docs/import-from-image.png)
 
 **Stack:** Java 21, Spring Boot 3, Spring Security (JWT), Spring Data JPA, PostgreSQL, Flyway, Redis, React,
 TypeScript, Vite, Tesseract.js, JUnit 5, Testcontainers, Playwright, Docker Compose, GitHub Actions.
@@ -197,7 +201,7 @@ Redis is down, the app reads from Postgres.
 courses it took the query from about 9 ms to 0.3 ms. Most of that is from `student_id`, since each student only has a
 few rows to compare once they're found.
 
-**Screenshot check.** The text is read in the browser with Tesseract, so there's no paid API and the image is never
+**Import from image.** The text is read in the browser with Tesseract, so there's no paid API and the image is never
 uploaded. OCR gets things wrong, so the result is a form you can correct before checking it. It handles one course per
 screenshot and ignores term dates, since the app only models one repeating week.
 
