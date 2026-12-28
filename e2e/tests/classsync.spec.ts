@@ -120,3 +120,38 @@ test("a second editor is told to reload instead of overwriting", async ({ page, 
   await dialog.getByRole("button", { name: "Reload" }).click();
   await expect(calendar.getByRole("button", { name: /Saved first/ })).toBeVisible();
 });
+
+test("check a course from a screenshot, then add it", async ({ page, request }) => {
+  const student = await createStudent(request);
+  await addCourse(request, student, "CS101", "10:00", "11:00"); // on Monday
+
+  // Draw a small course page and photograph it, so the test runs the real OCR engine.
+  await page.setContent(`
+    <body style="font: 14px Arial; width: 900px">
+      <h3>MATH 210</h3><p>Linear Algebra</p>
+      <table cellpadding="8"><tr><td>Monday<br>10:30AM to 11:30AM</td><td>SMITH RM204</td></tr>
+      <tr><td>Thursday<br>1:30PM to 2:30PM</td><td>SMITH RM204</td></tr></table>
+    </body>`);
+  const screenshot = await page.screenshot();
+
+  await openSchedule(page, student);
+  const panel = page.getByRole("region", { name: "Check a course from a screenshot" });
+  await page.getByTestId("screenshot-file").setInputFiles({ name: "course.png", mimeType: "image/png", buffer: screenshot });
+
+  await expect(panel.getByLabel("Course code")).toHaveValue("MATH 210");
+  await expect(panel.getByLabel("Course title")).toHaveValue("Linear Algebra");
+  const monday = panel.getByRole("group", { name: "Meeting 1" });
+  await expect(monday.getByLabel("Starts")).toHaveValue("10:30");
+  await expect(panel.getByRole("group", { name: "Meeting 2" }).getByLabel("Starts")).toHaveValue("13:30");
+
+  await panel.getByRole("button", { name: "Check for conflicts" }).click();
+  await expect(panel).toContainText("Monday 10:30–11:30 overlaps CS101 (10:00–11:00)");
+
+  // The draft can be corrected, and nothing is saved until the student adds it.
+  await monday.getByLabel("Starts").fill("11:00");
+  await panel.getByRole("button", { name: "Check for conflicts" }).click();
+  await expect(panel).toContainText("MATH 210 fits this schedule");
+  await panel.getByRole("button", { name: "Add to schedule" }).click();
+  await expect(page.getByRole("region", { name: "Weekly calendar" }).getByRole("button", { name: /MATH 210/ })).toHaveCount(2);
+  await expect(page.getByText("No time conflicts this week.")).toBeVisible();
+});

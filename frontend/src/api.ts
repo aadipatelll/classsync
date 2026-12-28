@@ -43,6 +43,11 @@ export interface Schedule {
   conflicts: Conflict[];
 }
 
+export interface MeetingCheck {
+  meeting: CourseInput;
+  conflicts: Course[];
+}
+
 export type ImportStatus = "QUEUED" | "RUNNING" | "DONE" | "FAILED";
 
 export interface ImportJob {
@@ -145,6 +150,11 @@ export const api = {
   schedule: (studentId: number) => request<Schedule>("GET", `/students/${studentId}/schedule`),
   createCourse: (studentId: number, input: CourseInput) =>
     request<Course>("POST", `/students/${studentId}/courses`, input),
+  /** Adds every meeting of a course, or none of them. */
+  createCourses: (studentId: number, meetings: CourseInput[]) =>
+    request<Course[]>("POST", `/students/${studentId}/courses/batch`, { meetings }),
+  checkConflicts: (studentId: number, meetings: CourseInput[]) =>
+    request<MeetingCheck[]>("POST", `/students/${studentId}/conflict-check`, { meetings }),
   /** Sends the version the user was looking at. The server answers 409 if the course has changed since. */
   updateCourse: (studentId: number, course: Course, input: CourseInput) =>
     request<Course>("PUT", `/students/${studentId}/courses/${course.id}?version=${course.version}`, input),

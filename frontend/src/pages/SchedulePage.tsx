@@ -4,6 +4,7 @@ import { api, errorMessage, type Course, type Schedule } from "../api";
 import { ConflictList } from "../components/ConflictList";
 import { CourseDialog } from "../components/CourseDialog";
 import { ImportPanel } from "../components/ImportPanel";
+import { ScreenshotPanel } from "../components/ScreenshotPanel";
 import { WeekCalendar } from "../components/WeekCalendar";
 
 export function SchedulePage({ studentId, own = false }: { studentId: number; own?: boolean }) {
@@ -49,6 +50,7 @@ export function SchedulePage({ studentId, own = false }: { studentId: number; ow
         </>
       )}
       {!schedule && !error && <p className="muted">Loading schedule…</p>}
+      <ScreenshotPanel studentId={studentId} onAdded={reload} />
       <ImportPanel studentId={studentId} onImported={reload} />
 
       {editing && (

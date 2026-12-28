@@ -13,3 +13,6 @@ playwright-report/
 # Local-only root certificates (see "Behind antivirus or a proxy" in the README).
 certs/*
 !certs/none.pem
+
+# Copied from node_modules by scripts/copy-ocr.mjs
+frontend/public/ocr/

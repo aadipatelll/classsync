@@ -3,7 +3,8 @@
 [![CI](https://github.com/aadipatelll/classsync/actions/workflows/ci.yml/badge.svg)](https://github.com/aadipatelll/classsync/actions/workflows/ci.yml)
 
 Students import their course schedule from a CSV file, see it on a weekly calendar, edit it, and get a warning when
-two courses overlap. Admins can see every student and the full import history.
+two courses overlap. They can also paste a screenshot of a course they're thinking of taking to see if it fits. Admins
+can see every student and the full import history.
 
 The focus is the backend: transactional background jobs, optimistic locking, a cache that cannot serve stale data,
 and tests that prove each of those against real PostgreSQL and Redis.
@@ -12,7 +13,7 @@ and tests that prove each of those against real PostgreSQL and Redis.
 ![Weekly calendar with a time conflict between two Monday courses](docs/screenshot.png)
 
 **Stack:** Java 21, Spring Boot 3, Spring Security (JWT), Spring Data JPA, PostgreSQL, Flyway, Redis, React,
-TypeScript, Vite, JUnit 5, Testcontainers, Playwright, Docker Compose, GitHub Actions.
+TypeScript, Vite, Tesseract.js, JUnit 5, Testcontainers, Playwright, Docker Compose, GitHub Actions.
 
 ## Architecture
 
@@ -118,7 +119,7 @@ failed` or `certificate verify failed`. Trust that certificate instead of turnin
 | --- | --- |
 | `cd backend; .\mvnw.cmd test` | Unit tests: CSV validation, conflict calculation, cache outage |
 | `cd backend; .\mvnw.cmd verify` | The above plus integration tests on real PostgreSQL and Redis (Testcontainers) |
-| `cd frontend; npm test` | Calendar layout |
+| `cd frontend; npm test` | Calendar layout and reading course details from OCR text |
 | `cd e2e; npm install; npx playwright install chromium; npm test` | Browser tests against the running Compose stack |
 
 CI runs all of them on every push. The tests worth reading first:
@@ -139,6 +140,8 @@ CI runs all of them on every push. The tests worth reading first:
 | `POST /api/auth/signup`, `POST /api/auth/login` | anyone | Get a JWT. Login allows 10 attempts per minute per IP |
 | `GET /api/students/{id}/schedule` | that student, admin | Courses and conflicts |
 | `POST /api/students/{id}/courses` | that student, admin | Add a course |
+| `POST /api/students/{id}/courses/batch` | that student, admin | Add all meetings of a course, or none |
+| `POST /api/students/{id}/conflict-check` | that student, admin | See what a course would overlap, without saving it |
 | `PUT`, `DELETE /api/students/{id}/courses/{courseId}?version=` | that student, admin | Edit or delete. 409 if outdated |
 | `POST /api/students/{id}/imports` | that student, admin | Upload a CSV. Returns 202 and a job ID |
 | `GET /api/students/{id}/imports/{jobId}` | that student, admin | Job status and row errors |
@@ -193,6 +196,10 @@ Redis is down, the app reads from Postgres.
 `(student_id, day, start_time)`. Columns compared with `=` go first and the range column goes last. On about 100,000
 courses it took the query from about 9 ms to 0.3 ms. Most of that is from `student_id`, since each student only has a
 few rows to compare once they're found.
+
+**Screenshot check.** The text is read in the browser with Tesseract, so there's no paid API and the image is never
+uploaded. OCR gets things wrong, so the result is a form you can correct before checking it. It handles one course per
+screenshot and ignores term dates, since the app only models one repeating week.
 
 **Auth.** JWTs last an hour and can't be revoked early, so refresh tokens would be the next thing to add. The token is
 in `sessionStorage`, which is exposed to XSS, so the app sets a strict Content Security Policy. If Redis is down, the
