@@ -171,105 +171,32 @@ the 24-hour clock. `location` is optional. The limits are 200 rows and 1 MB.
 
 ## Design decisions
 
-### Transactions: a bad file changes nothing
+**Transactions.** The importer checks every row first so you get all the errors at once, then inserts everything in one
+transaction. The checks can't catch everything (the same course could be added in another tab mid-import), so if the
+database rejects a row, the whole file rolls back. The job is marked `DONE` in that same transaction.
 
-The importer checks every row first, so the student gets all problems in one report instead of one per attempt. Then
-all inserts run in **one transaction**. The checks alone are not enough, because the database can still refuse a row
-that looked fine, for example if the same course was added in another tab a moment earlier. The transaction covers that.
+**Background jobs.** The `import_jobs` table is the queue, and a two-thread pool does the work. I skipped RabbitMQ and
+Kafka because they'd be one more service to run for a small job. If the server dies mid-import, the job is still
+`RUNNING` but nothing was committed, so it gets requeued on startup. This assumes a single API instance. With more than
+one, I'd use `SELECT ... FOR UPDATE SKIP LOCKED` and expiring claims.
 
-The job's `DONE` status is saved **in the same transaction** as the courses, so the two can never disagree. A failure is
-saved in a second transaction, because the first has just been rolled back.
+**Locking.** Two people rarely edit the same course at once, so I used optimistic locking. The client sends the version
+it loaded, which catches edits made while the form was open. Hibernate's `@Version` catches two saves landing at the
+same moment. Either way the second save gets a 409.
 
-### Background jobs: a database table and a small thread pool
+**Caching.** Deleting the Redis key on every write isn't enough: a slow request can read the old schedule, then write it
+back after the delete. So each student has a `schedule_version` in Postgres that goes up in the same transaction as any
+change, and a cached schedule is ignored if its version doesn't match. This costs one primary key lookup per read. If
+Redis is down, the app reads from Postgres.
 
-An upload saves the file and a `QUEUED` row, then returns `202`. A pool of two threads does the work.
+**Conflict index.** The conflict query is a self-join on `courses`, backed by an index on
+`(student_id, day, start_time)`. Columns compared with `=` go first and the range column goes last. On about 100,000
+courses it took the query from about 9 ms to 0.3 ms. Most of that is from `student_id`, since each student only has a
+few rows to compare once they're found.
 
-- **The table is the queue.** The pool only holds job IDs, so a restart loses nothing.
-- **Work starts after commit.** Otherwise a worker could look for a row that is not visible yet.
-- **Claiming is one atomic update** (`... SET status = 'RUNNING' WHERE id = ? AND status = 'QUEUED'`), so handing the
-  same job over twice is harmless.
-- **Crash recovery is safe.** A job still `RUNNING` at startup has committed nothing, since `DONE` commits with its
-  data. It goes back to `QUEUED`.
-
-*Alternative:* RabbitMQ or Kafka. They suit many workers or many consumers, but here they would add a service to run
-and a new problem: keeping a message and a database row consistent.
-
-*Limit:* recovery assumes one API instance, because a starting instance would requeue jobs that another is running.
-With several instances I would give each claim an expiry time, or claim with `SELECT ... FOR UPDATE SKIP LOCKED`.
-
-### Locking: optimistic, with a version number
-
-Two people rarely edit the same course at the same moment, so making everybody wait for a lock would cost more than it
-saves. A pessimistic lock would also have to stay open while somebody thinks about a form. Instead each course has a
-version, and there are two checks:
-
-1. **The client sends the version it loaded**, and the service compares it. This catches an edit made while the form was
-   open. `@Version` cannot, because the server has only just read the newest row.
-2. **Hibernate's `@Version`** adds `AND version = ?` to the `UPDATE`. This catches two saves that both pass the first
-   check at the same instant.
-
-Both return `409`, and the UI asks the user to reload. It never retries by itself, since that would silently overwrite
-the other person's change.
-
-### Caching: Redis, checked against a version in PostgreSQL
-
-Clearing a cache entry on every write is not enough:
-
-1. A slow reader loads the old schedule from the database.
-2. A writer commits a change and clears the cache.
-3. The slow reader saves its old copy. Everyone now sees stale data until it expires.
-
-So each student has a `schedule_version` that increases **in the same transaction** as any change to their courses.
-Cached schedules carry the version they were read at, and one with a different version is ignored. The key is still
-deleted after each commit, but that only frees memory. Correctness does not depend on it, or on Redis being up: if
-Redis fails, the app reads from PostgreSQL.
-
-*Cost:* each read does one primary-key lookup to get the version. In return, a hit skips loading the courses and the
-conflict query.
-
-### The conflict query and its index
-
-Of two overlapping courses, one starts first, and the other starts before it ends. That is the join:
-
-```sql
-SELECT a.id, b.id
-FROM courses a
-JOIN courses b
-  ON b.student_id = a.student_id
- AND b.day = a.day
- AND b.start_time >= a.start_time
- AND b.start_time < a.end_time
- AND (b.start_time > a.start_time OR b.id > a.id)  -- tie-break, so each pair appears once
-WHERE a.student_id = ?
-```
-
-The index is `(student_id, day, start_time)`. Column order matters in a B-tree: the columns compared with `=` come
-first, and the one compared with a range comes last. All rows for one student and day are then next to each other,
-sorted by start time.
-
-I measured it with `EXPLAIN ANALYZE` on about 100,000 courses, for a student with 20:
-
-| | Plan | Time |
-| --- | --- | --- |
-| Without an index | Reads the whole table twice | about 9 ms |
-| With the index | Reads only that student's rows | about 0.3 ms |
-
-Nearly all of that gain comes from the first column. With so few rows per student, PostgreSQL prefers to fetch them all
-and join them in memory rather than use `day` and `start_time` to search. Those two columns match the join and would
-matter more for much denser schedules, but at this size they are not what makes it fast.
-
-### Security
-
-- **Ownership is checked twice.** [`@CanAccessStudent`](backend/src/main/java/com/classsync/auth/CanAccessStudent.java)
-  compares the URL with the token and returns 403. Queries also filter by student, so another student's course ID under
-  your own URL is a 404.
-- **Endpoints need a login by default.** Public ones are listed explicitly.
-- **Tokens last one hour and cannot be revoked early.** That is the price of not looking up a session on each request.
-  Refresh tokens would be the next step.
-- **The token is in `sessionStorage`**, which a script injected into the page could read. A strict Content Security
-  Policy reduces that risk. An `HttpOnly` cookie would remove it, but then needs CSRF protection.
-- **Login limiting counts attempts per IP in Redis**, shared by all instances. If Redis is down, logins are still
-  allowed: I chose availability there, and BCrypt keeps guessing slow.
+**Auth.** JWTs last an hour and can't be revoked early, so refresh tokens would be the next thing to add. The token is
+in `sessionStorage`, which is exposed to XSS, so the app sets a strict Content Security Policy. If Redis is down, the
+login rate limiter lets people through instead of locking everyone out.
 
 ## Project layout
 
