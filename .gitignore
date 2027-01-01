@@ -16,3 +16,9 @@ certs/*
 
 # Copied from node_modules by scripts/copy-ocr.mjs
 frontend/public/ocr/
+
+# Terraform: state can contain passwords. The provider lock file is committed on purpose.
+.terraform/
+*.tfstate
+*.tfstate.*
+terraform.tfvars
