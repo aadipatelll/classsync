@@ -1,0 +1,16 @@
+# The ingress controller: the program that reads Ingress objects and does the routing.
+deployment:
+  kind: DaemonSet # one per node, so the node's port 80 always leads to it
+updateStrategy:
+  rollingUpdate: { maxUnavailable: 1, maxSurge: 0 } # two pods cannot share the node's port
+ports:
+  web:
+    hostPort: 80
+service:
+  type: ClusterIP # kind has no cloud load balancer
+providers:
+  kubernetesCRD:
+    enabled: false # only standard Ingress objects are used
+resources:
+  requests: { cpu: 50m, memory: 64Mi }
+  limits: { memory: 128Mi }
