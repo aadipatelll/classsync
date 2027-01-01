@@ -2,6 +2,7 @@ package com.classsync.imports;
 
 import com.classsync.imports.ImportDtos.ImportDetails;
 import com.classsync.imports.ImportDtos.ImportSummary;
+import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -9,6 +10,7 @@ import java.util.UUID;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 
@@ -44,11 +46,22 @@ public interface ImportJobRepository extends JpaRepository<ImportJob, UUID> {
             """)
     int claim(UUID jobId, Instant now);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT j FROM ImportJob j WHERE j.id = :jobId")
+    Optional<ImportJob> findByIdForUpdate(UUID jobId);
+
+    /**
+     * Requeues jobs whose worker is gone. A live worker holds a lock on its row, and SKIP LOCKED passes over those,
+     * so this is safe while other replicas are importing.
+     */
     @Modifying
-    @Query("""
-            UPDATE ImportJob j SET j.status = com.classsync.imports.ImportStatus.QUEUED, j.startedAt = NULL
-            WHERE j.status = com.classsync.imports.ImportStatus.RUNNING AND j.startedAt < :startedBefore
-            """)
+    @Query(value = """
+            UPDATE import_jobs SET status = 'QUEUED', started_at = NULL
+            WHERE id IN (
+                SELECT id FROM import_jobs
+                WHERE status = 'RUNNING' AND started_at < :startedBefore
+                FOR UPDATE SKIP LOCKED)
+            """, nativeQuery = true)
     int requeueInterrupted(Instant startedBefore);
 
     @Query("""

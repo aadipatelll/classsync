@@ -25,12 +25,12 @@ import org.springframework.transaction.event.TransactionalEventListener;
 public class ImportDispatcher {
 
     private static final Logger log = LoggerFactory.getLogger(ImportDispatcher.class);
+    private static final Duration CLAIM_GRACE_PERIOD = Duration.ofMinutes(1);
 
     private final ImportJobService jobs;
     private final ImportWorker worker;
     private final ThreadPoolTaskExecutor executor;
     private final Duration sweepInterval;
-    private final Instant appStarted = Instant.now();
 
     ImportDispatcher(
             ImportJobService jobs,
@@ -49,22 +49,28 @@ public class ImportDispatcher {
         dispatch(event.jobId());
     }
 
-    /** A job that was RUNNING before this process started was cut off by a shutdown or crash. */
+    /** Picks up whatever a shutdown or crash left behind, without waiting for the first sweep. */
     @EventListener(ApplicationReadyEvent.class)
     public void recoverAfterRestart() {
-        int interrupted = jobs.requeueInterrupted(appStarted);
-        if (interrupted > 0) {
-            log.atWarn().addKeyValue("jobs", interrupted).log("requeued interrupted imports");
-        }
-        jobs.findQueued(appStarted).forEach(this::dispatch);
+        requeueInterrupted();
+        jobs.findQueued(Instant.now()).forEach(this::dispatch);
     }
 
-    /** Safety net for jobs that did not fit into the pool's queue. */
+    /** Safety net for jobs that did not fit into the pool's queue, and for jobs of a replica that died. */
     @Scheduled(
             initialDelayString = "${classsync.imports.sweep-interval}",
             fixedDelayString = "${classsync.imports.sweep-interval}")
     public void sweep() {
+        requeueInterrupted();
         jobs.findQueued(Instant.now().minus(sweepInterval)).forEach(this::dispatch);
+    }
+
+    /** The grace period covers the moment between claiming a job and locking its row. */
+    private void requeueInterrupted() {
+        int interrupted = jobs.requeueInterrupted(Instant.now().minus(CLAIM_GRACE_PERIOD));
+        if (interrupted > 0) {
+            log.atWarn().addKeyValue("jobs", interrupted).log("requeued interrupted imports");
+        }
     }
 
     private void dispatch(UUID jobId) {

@@ -1,14 +1,19 @@
 package com.classsync.imports;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.classsync.support.IntegrationTest;
 import com.fasterxml.jackson.databind.JsonNode;
+import io.micrometer.core.instrument.MeterRegistry;
+import java.sql.Connection;
+import java.sql.Statement;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
@@ -26,6 +31,12 @@ class ImportIT extends IntegrationTest {
 
     @Autowired
     ImportDispatcher dispatcher;
+
+    @Autowired
+    DataSource dataSource;
+
+    @Autowired
+    MeterRegistry registry;
 
     @Test
     void importsAValidFile() throws Exception {
@@ -133,6 +144,57 @@ class ImportIT extends IntegrationTest {
         dispatcher.recoverAfterRestart();
 
         assertThat(waitForImport(student, jobId.toString()).get("importedRows").asInt()).isEqualTo(3);
+    }
+
+    /** Replicas share one table. A starting pod must not take a job that another pod is still working on. */
+    @Test
+    void recoveryLeavesAJobAloneWhileAnotherReplicaIsImportingIt() throws Exception {
+        Account student = newStudent();
+        UUID jobId = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO import_jobs (id, student_id, submitted_by, filename, status, payload, created_at, started_at)
+                VALUES (?, ?, ?, 'slow.csv', 'RUNNING', ?, now() - INTERVAL '1 hour', now() - INTERVAL '1 hour')
+                """, jobId, student.id(), student.id(), THREE_COURSES);
+
+        // A second connection holds the row lock, exactly like a worker in another pod.
+        try (Connection otherPod = dataSource.getConnection()) {
+            otherPod.setAutoCommit(false);
+            try (Statement statement = otherPod.createStatement()) {
+                statement.execute("SELECT 1 FROM import_jobs WHERE id = '" + jobId + "' FOR UPDATE");
+            }
+            dispatcher.recoverAfterRestart();
+            assertThat(statusOf(jobId)).isEqualTo("RUNNING");
+            otherPod.rollback(); // the other pod dies
+        }
+
+        dispatcher.recoverAfterRestart();
+        assertThat(waitForImport(student, jobId.toString()).get("status").asText()).isEqualTo("DONE");
+    }
+
+    @Test
+    void countsImportsByOutcome() throws Exception {
+        Account student = newStudent();
+        double started = count("classsync.import.jobs.started");
+        double succeeded = count("classsync.import.jobs.succeeded");
+        double invalid = count("classsync.import.jobs.failed", "reason", "invalid_file");
+
+        importFile(student, THREE_COURSES);
+        importFile(student, "wrong header");
+
+        // The job's status is saved just before or after its metric, so allow a moment.
+        await().untilAsserted(() -> {
+            assertThat(count("classsync.import.jobs.started") - started).isEqualTo(2);
+            assertThat(count("classsync.import.jobs.succeeded") - succeeded).isEqualTo(1);
+            assertThat(count("classsync.import.jobs.failed", "reason", "invalid_file") - invalid).isEqualTo(1);
+        });
+    }
+
+    private String statusOf(UUID jobId) {
+        return jdbc.queryForObject("SELECT status FROM import_jobs WHERE id = ?", String.class, jobId);
+    }
+
+    private double count(String name, String... tags) {
+        return registry.get(name).tags(tags).counter().count();
     }
 
     @Test

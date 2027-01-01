@@ -8,6 +8,7 @@ import static org.mockito.Mockito.when;
 
 import com.classsync.config.ClassSyncProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Duration;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -18,10 +19,12 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 class ScheduleCacheTest {
 
     private final StringRedisTemplate redis = mock(StringRedisTemplate.class);
+    private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
     private final ScheduleCache cache = new ScheduleCache(
             redis,
             new ObjectMapper(),
-            new ClassSyncProperties(null, null, new ClassSyncProperties.ScheduleCache(Duration.ofMinutes(1)), null, null));
+            new ClassSyncProperties(null, null, new ClassSyncProperties.ScheduleCache(Duration.ofMinutes(1)), null, null),
+            registry);
 
     @Test
     void treatsAnOutageAsACacheMiss() {
@@ -30,6 +33,8 @@ class ScheduleCacheTest {
         when(redis.delete(anyString())).thenThrow(outage);
 
         assertThat(cache.get(1, 0)).isEmpty();
+        assertThat(registry.get("classsync.schedule.cache.lookups").tag("result", "error").counter().count())
+                .isEqualTo(1);
         assertThatCode(() -> {
                     cache.put(1, new VersionedSchedule(0, new ScheduleResponse(1L, "A", List.of(), List.of())));
                     cache.onScheduleChanged(new ScheduleChangedEvent(1));

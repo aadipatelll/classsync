@@ -54,7 +54,10 @@ public class ImportJobService {
 
     @Transactional
     public void fail(UUID jobId, String message, List<RowError> errors) {
-        jobs.findById(jobId).orElseThrow().fail(message, errors);
+        ImportJob job = jobs.findByIdForUpdate(jobId).orElseThrow();
+        if (job.isRunning()) {
+            job.fail(message, errors);
+        }
     }
 
     @Transactional

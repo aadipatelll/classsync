@@ -10,6 +10,8 @@ COPY . .
 RUN npm run build
 
 FROM nginxinc/nginx-unprivileged:1.29-alpine
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+# The image fills in ${BACKEND_URL} when it starts, because the API has a different host name in Kubernetes.
+ENV BACKEND_URL=http://backend:8080
+COPY nginx.conf /etc/nginx/templates/default.conf.template
 COPY --from=build /src/dist /usr/share/nginx/html
 EXPOSE 8080

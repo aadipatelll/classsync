@@ -1,5 +1,6 @@
 package com.classsync.common;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.matchesPattern;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -16,6 +17,26 @@ class PlatformIT extends IntegrationTest {
     void healthIsPublicButOtherActuatorEndpointsAreNot() throws Exception {
         mvc.perform(get("/actuator/health")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("UP"));
         getAs(newAdmin(), "/actuator/env").andExpect(status().isNotFound());
+    }
+
+    @Test
+    void metricsStartAtZeroAndIncludeLatencyBuckets() throws Exception {
+        getAs(newStudent(), "/api/nope");
+        String metrics = mvc.perform(get("/actuator/prometheus"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(metrics)
+                .contains("classsync_import_jobs_failed_total{application=\"classsync\",reason=\"error\"} 0.0")
+                .contains("classsync_schedule_cache_lookups_total{application=\"classsync\",result=\"hit\"}")
+                .contains("classsync_import_duration_seconds_bucket")
+                .contains("http_server_requests_seconds_bucket");
+    }
+
+    @Test
+    void healthGroupsForKubernetesProbesArePublic() throws Exception {
+        mvc.perform(get("/actuator/health/liveness")).andExpect(status().isOk());
+        mvc.perform(get("/actuator/health/readiness")).andExpect(status().isOk());
     }
 
     @Test

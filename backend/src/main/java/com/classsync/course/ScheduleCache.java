@@ -3,6 +3,8 @@ package com.classsync.course;
 import com.classsync.config.ClassSyncProperties;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Duration;
 import java.util.Optional;
 import org.slf4j.Logger;
@@ -26,23 +28,37 @@ public class ScheduleCache {
     private final StringRedisTemplate redis;
     private final ObjectMapper json;
     private final Duration ttl;
+    private final Counter hits;
+    private final Counter misses;
+    private final Counter errors;
 
-    ScheduleCache(StringRedisTemplate redis, ObjectMapper json, ClassSyncProperties properties) {
+    ScheduleCache(
+            StringRedisTemplate redis, ObjectMapper json, ClassSyncProperties properties, MeterRegistry registry) {
         this.redis = redis;
         this.json = json;
         this.ttl = properties.scheduleCache().ttl();
+        this.hits = lookups(registry, "hit");
+        this.misses = lookups(registry, "miss");
+        this.errors = lookups(registry, "error");
     }
 
     public Optional<ScheduleResponse> get(long studentId, long currentVersion) {
         try {
             String value = redis.opsForValue().get(key(studentId));
             if (value == null) {
+                misses.increment();
                 return Optional.empty();
             }
             VersionedSchedule cached = json.readValue(value, VersionedSchedule.class);
-            return cached.version() == currentVersion ? Optional.of(cached.schedule()) : Optional.empty();
+            if (cached.version() != currentVersion) {
+                misses.increment(); // outdated, so as useless as no entry
+                return Optional.empty();
+            }
+            hits.increment();
+            return Optional.of(cached.schedule());
         } catch (DataAccessException | JsonProcessingException e) {
             log.warn("Could not read the schedule cache, using the database", e);
+            errors.increment();
             return Optional.empty();
         }
     }
@@ -63,6 +79,13 @@ public class ScheduleCache {
         } catch (DataAccessException e) {
             log.warn("Could not clear the schedule cache. The version check still prevents stale reads", e);
         }
+    }
+
+    private static Counter lookups(MeterRegistry registry, String result) {
+        return Counter.builder("classsync.schedule.cache.lookups")
+                .description("Schedule cache lookups by result")
+                .tag("result", result)
+                .register(registry);
     }
 
     static String key(long studentId) {

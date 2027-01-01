@@ -65,6 +65,10 @@ public class ImportJob {
         this.payload = null; // no longer needed, and it is the student's data
     }
 
+    public boolean isRunning() {
+        return status == ImportStatus.RUNNING;
+    }
+
     public UUID getId() {
         return id;
     }
