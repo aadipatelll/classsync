@@ -1,0 +1,72 @@
+# Defaults for the local kind cluster. See values-prod.yaml for a real one.
+
+backend:
+  replicas: 2
+  image:
+    repository: classsync-backend
+    tag: local
+  pullPolicy: IfNotPresent
+  serviceAnnotations: {}
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    # Java needs CPU most while starting. Above the memory limit the container is killed (OOMKilled).
+    limits: { cpu: "1", memory: 768Mi }
+
+frontend:
+  replicas: 1
+  image:
+    repository: classsync-frontend
+    tag: local
+  pullPolicy: IfNotPresent
+  serviceAnnotations: {}
+  resources:
+    requests: { cpu: 20m, memory: 32Mi }
+    limits: { cpu: 200m, memory: 64Mi }
+
+# Runs PostgreSQL in the cluster. Turn off to use a managed database, and set database.url instead.
+postgres:
+  enabled: true
+  image: postgres:17-alpine
+  storage: 1Gi
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { cpu: "1", memory: 384Mi }
+
+database:
+  url: "" # only used when postgres.enabled is false
+  username: classsync
+
+# Runs Redis in the cluster. Turn off to use a managed Redis, and set cache.host instead.
+redis:
+  enabled: true
+  image: redis:7-alpine
+  resources:
+    requests: { cpu: 50m, memory: 32Mi }
+    limits: { cpu: 250m, memory: 128Mi }
+
+cache:
+  host: "" # only used when redis.enabled is false
+  port: 6379
+
+# Extra non-secret environment variables for the API.
+config: {}
+
+secrets:
+  # Name of a Secret made outside this chart. When set, the values below are ignored.
+  existing: ""
+  # Public values for local use only, like backend/src/main/resources/application-dev.yml.
+  jwtSecret: local-cluster-only-signing-key-0123456789
+  databasePassword: classsync
+  adminEmail: admin@classsync.dev
+  adminPassword: admin-dev-password
+
+ingress:
+  className: traefik
+  host: "" # empty matches any host name
+  annotations: {}
+  tlsSecret: ""
+
+# Needs the kube-prometheus-stack, which defines the ServiceMonitor and PrometheusRule types.
+monitoring:
+  enabled: false
+  scrapeInterval: 10s

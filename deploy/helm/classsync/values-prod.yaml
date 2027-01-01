@@ -1,0 +1,50 @@
+# For a real cluster, used on top of values.yaml. Written for the AWS setup in infra/terraform: managed PostgreSQL
+# and Redis, and the AWS Load Balancer Controller for the Ingress.
+#
+#   helm upgrade --install classsync deploy/helm/classsync -n classsync --create-namespace \
+#     -f deploy/helm/classsync/values-prod.yaml \
+#     --set backend.image.tag=<git sha> --set frontend.image.tag=<git sha> \
+#     --set database.url=jdbc:postgresql://<rds endpoint>/classsync?sslmode=require \
+#     --set cache.host=<redis endpoint> --set ingress.host=<domain>
+
+backend:
+  replicas: 3
+  image:
+    repository: ghcr.io/aadipatelll/classsync-backend
+    tag: "" # always pin to a commit, so a rollback is exact
+  serviceAnnotations:
+    alb.ingress.kubernetes.io/healthcheck-path: /actuator/health/readiness
+  resources:
+    requests: { cpu: 500m, memory: 768Mi }
+    limits: { cpu: "2", memory: 1Gi }
+
+frontend:
+  replicas: 2
+  image:
+    repository: ghcr.io/aadipatelll/classsync-frontend
+    tag: ""
+
+postgres:
+  enabled: false
+redis:
+  enabled: false
+
+config:
+  SPRING_DATA_REDIS_SSL_ENABLED: "true"
+
+secrets:
+  # Create it before installing, for example with the External Secrets Operator. Keys: JWT_SECRET, DB_PASSWORD,
+  # SPRING_DATA_REDIS_PASSWORD, and ADMIN_EMAIL with ADMIN_PASSWORD for the first install.
+  existing: classsync-secrets
+
+ingress:
+  className: alb
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
+
+monitoring:
+  enabled: true
+  scrapeInterval: 30s

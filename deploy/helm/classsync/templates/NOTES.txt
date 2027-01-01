@@ -1,0 +1,3 @@
+ClassSync {{ .Release.Name }} is installed.
+
+  kubectl -n {{ .Release.Namespace }} get pods

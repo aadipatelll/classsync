@@ -1,0 +1,98 @@
+{{- $ctx := dict "root" . "component" "backend" -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-backend
+  labels: {{- include "classsync.labels" $ctx | nindent 4 }}
+spec:
+  replicas: {{ .Values.backend.replicas }}
+  selector:
+    matchLabels: {{- include "classsync.selector" $ctx | nindent 6 }}
+  strategy:
+    # Start a new pod and wait until it is ready before stopping an old one.
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  template:
+    metadata:
+      labels: {{- include "classsync.labels" $ctx | nindent 8 }}
+      annotations:
+        # Pods read the config only when they start. The hash changes with the config, which triggers a rollout.
+        checksum/config: {{ include (print $.Template.BasePath "/config.yaml") . | sha256sum }}
+    spec:
+      # Kubernetes would otherwise add variables such as CLASSSYNC_REDIS_PORT for every Service, and Spring would
+      # read those as settings of this app.
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      # Prefer different nodes, so that losing one node does not stop every replica.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "classsync.selector" $ctx | nindent 14 }}
+      terminationGracePeriodSeconds: 45
+      containers:
+        - name: classsync-backend
+          image: {{ include "classsync.image" .Values.backend.image }}
+          imagePullPolicy: {{ .Values.backend.pullPolicy }}
+          ports:
+            - { name: http, containerPort: 8080 }
+          envFrom:
+            - configMapRef: { name: {{ .Release.Name }}-config }
+            - secretRef: { name: {{ include "classsync.secretName" . }} }
+          # "Has it finished booting?" Allows up to 2 minutes. The other probes wait until this one passes.
+          startupProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 3
+            timeoutSeconds: 3
+            failureThreshold: 40
+          # "Should it receive traffic?" A failure removes the pod from the Service but does not restart it.
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          # "Is it stuck?" A failure restarts the container. It must not depend on Redis or PostgreSQL, because
+          # restarting this pod cannot repair those.
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          lifecycle:
+            # Keep serving while the cluster removes this pod from its load balancers.
+            preStop: { sleep: { seconds: 5 } }
+          resources: {{- toYaml .Values.backend.resources | nindent 12 }}
+          securityContext: {{- include "classsync.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp } # Tomcat keeps uploads here
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-backend
+  labels: {{- include "classsync.labels" $ctx | nindent 4 }}
+  {{- with .Values.backend.serviceAnnotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  selector: {{- include "classsync.selector" $ctx | nindent 4 }}
+  ports:
+    - { name: http, port: 8080, targetPort: http }
+---
+# Planned work, such as draining a node for an upgrade, must leave at least one replica running.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .Release.Name }}-backend
+  labels: {{- include "classsync.labels" $ctx | nindent 4 }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {{- include "classsync.selector" $ctx | nindent 6 }}

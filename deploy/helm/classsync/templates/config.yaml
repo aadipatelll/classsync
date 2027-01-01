@@ -1,0 +1,38 @@
+# Settings that are not secret. The API reads them as environment variables.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-config
+  labels: {{- include "classsync.labels" (dict "root" . "component" "config") | nindent 4 }}
+data:
+  {{- if .Values.postgres.enabled }}
+  DB_URL: jdbc:postgresql://{{ .Release.Name }}-postgres:5432/classsync
+  {{- else }}
+  DB_URL: {{ required "set database.url when postgres.enabled is false" .Values.database.url | quote }}
+  {{- end }}
+  DB_USERNAME: {{ .Values.database.username | quote }}
+  {{- if .Values.redis.enabled }}
+  REDIS_HOST: {{ .Release.Name }}-redis
+  {{- else }}
+  REDIS_HOST: {{ required "set cache.host when redis.enabled is false" .Values.cache.host | quote }}
+  {{- end }}
+  REDIS_PORT: {{ .Values.cache.port | quote }}
+  # Give up after 5 s (the default is 30 s) when the database is gone. Otherwise waiting requests would use up every
+  # server thread, the liveness probe would get no answer, and Kubernetes would restart pods that are fine.
+  SPRING_DATASOURCE_HIKARI_CONNECTION_TIMEOUT: "5000"
+  {{- with .Values.config }}
+  {{- toYaml . | nindent 2 }}
+  {{- end }}
+{{- if not .Values.secrets.existing }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "classsync.secretName" . }}
+  labels: {{- include "classsync.labels" (dict "root" . "component" "config") | nindent 4 }}
+stringData:
+  JWT_SECRET: {{ .Values.secrets.jwtSecret | quote }}
+  DB_PASSWORD: {{ .Values.secrets.databasePassword | quote }}
+  ADMIN_EMAIL: {{ .Values.secrets.adminEmail | quote }}
+  ADMIN_PASSWORD: {{ .Values.secrets.adminPassword | quote }}
+{{- end }}
