@@ -1,8 +1,9 @@
 # shellcheck shell=bash
+# shellcheck disable=SC2329 # the functions are used by the scripts that load this file
 # Shared by the other scripts. Sets up kubectl and helm so that they can only reach the local cluster.
 CLUSTER=classsync
 TOOLS=classsync-tools
-TOOLS_IMAGE=alpine/k8s:1.35.0
+TOOLS_IMAGE=alpine/k8s:1.37.4
 
 # The optional root certificate for networks that inspect HTTPS. See "Behind antivirus or a proxy" in the README.
 ca_file() {

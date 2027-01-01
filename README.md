@@ -17,7 +17,8 @@ adding it.
 ![A course read from a screenshot, with a warning that it overlaps a Tuesday course](docs/import-from-image.png)
 
 **Stack:** Java 21, Spring Boot 3, Spring Security (JWT), Spring Data JPA, PostgreSQL, Flyway, Redis, React,
-TypeScript, Vite, Tesseract.js, JUnit 5, Testcontainers, Playwright, Docker Compose, GitHub Actions.
+TypeScript, Vite, Tesseract.js, JUnit 5, Testcontainers, Playwright, Docker Compose, GitHub Actions, Kubernetes, Helm,
+Prometheus, Grafana, Terraform.
 
 ## Architecture
 
@@ -116,6 +117,11 @@ failed` or `certificate verify failed`. Trust that certificate instead of turnin
 - **Docker builds:** export the root certificate from `certmgr.msc` as Base-64 to `certs\extra-ca.pem`, then create a
   file named `.env` containing `EXTRA_CA_FILE=./certs/extra-ca.pem`. Both files are ignored by Git, and the certificate
   is a build secret that never ends up in an image.
+- **Kubernetes:** `up.ps1` uses the same file, so the cluster can download images. Norton also re-signs connections to
+  the cluster itself, which makes `kubectl` and `helm` fail with `certificate signed by unknown authority`. The scripts
+  then run both in a container instead. Use `.\scripts\kubectl.ps1` in place of `kubectl`.
+- **Terraform:** `validate` fails with `Plugin did not respond` for the same reason. Run it in a container, or leave it
+  to CI.
 
 ## Tests
 
@@ -184,8 +190,9 @@ database rejects a row, the whole file rolls back. The job is marked `DONE` in t
 
 **Background jobs.** The `import_jobs` table is the queue, and a two-thread pool does the work. I skipped RabbitMQ and
 Kafka because they'd be one more service to run for a small job. If the server dies mid-import, the job is still
-`RUNNING` but nothing was committed, so it gets requeued on startup. This assumes a single API instance. With more than
-one, I'd use `SELECT ... FOR UPDATE SKIP LOCKED` and expiring claims.
+`RUNNING` but nothing was committed, so it can safely run again. With several API replicas, the problem is telling a dead
+worker from a busy one. A worker keeps a row lock for as long as its import runs, and Postgres drops the lock if the
+worker dies. Every 30 seconds each replica requeues `RUNNING` jobs it can lock, and `SKIP LOCKED` passes over the rest.
 
 **Locking.** Two people rarely edit the same course at once, so I used optimistic locking. The client sends the version
 it loaded, which catches edits made while the form was open. Hibernate's `@Version` catches two saves landing at the
@@ -209,10 +216,112 @@ screenshot and ignores term dates, since the app only models one repeating week.
 in `sessionStorage`, which is exposed to XSS, so the app sets a strict Content Security Policy. If Redis is down, the
 login rate limiter lets people through instead of locking everyone out.
 
+## Infrastructure
+
+The same app on Kubernetes, with monitoring and alerts. Everything here runs on your own computer for free.
+
+```mermaid
+flowchart TB
+    User["Browser"] -->|"localhost:8088"| Ingress["Traefik Ingress"]
+
+    subgraph kind["kind cluster"]
+        Ingress -->|"/"| FE["frontend<br/>1 pod"]
+        Ingress -->|"/api"| BE["backend<br/>2 pods"]
+        subgraph app["namespace: classsync"]
+            FE
+            BE --> PG[("PostgreSQL<br/>StatefulSet + disk")]
+            BE --> RD[("Redis<br/>no disk")]
+            CFG["ConfigMap + Secret"] -.->|"environment"| BE
+        end
+        subgraph mon["namespace: monitoring"]
+            PR["Prometheus"] --> GR["Grafana"]
+            PR --> AM["Alertmanager"]
+        end
+        PR -->|"reads /actuator/prometheus<br/>every 10 s"| BE
+    end
+```
+
+<!-- Grafana screenshot goes here: docs/grafana.png -->
+
+### Run it on Windows
+
+About 4 GB of free memory is needed. In PowerShell:
+
+```powershell
+winget install Docker.DockerDesktop Git.Git Kubernetes.kind Kubernetes.kubectl Helm.Helm Hashicorp.Terraform
+```
+
+Start Docker Desktop, open a new PowerShell window in the project folder, then:
+
+```powershell
+.\scripts\up.ps1             # create the cluster and install or update everything
+.\scripts\smoke-test.ps1     # check it from the outside
+.\scripts\load-test.ps1 5m   # send traffic, so the dashboard has data
+.\scripts\down.ps1           # delete the cluster and its data
+```
+
+If Windows says that running scripts is disabled, run `Set-ExecutionPolicy -Scope Process RemoteSigned` first. It only
+affects that window. The `.ps1` files run the `.sh` files with the Bash that comes with Git, so WSL is not needed.
+
+| What | Where |
+| --- | --- |
+| App | http://localhost:8088 |
+| Dashboard | http://grafana.localhost:8088/d/classsync |
+| Alerts | http://prometheus.localhost:8088/alerts |
+
+To install or upgrade only the app, use Helm directly. `values.yaml` is for kind, and
+[`values-prod.yaml`](deploy/helm/classsync/values-prod.yaml) is for a real cluster with a managed database:
+
+```powershell
+helm upgrade --install classsync deploy/helm/classsync -n classsync --create-namespace
+```
+
+### Probes
+
+| Probe | Question | If it fails |
+| --- | --- | --- |
+| Startup | Has it finished booting? | Keep waiting, up to 2 minutes |
+| Readiness | Should it get traffic? | Take the pod out of the Service, but leave it running |
+| Liveness | Is it stuck? | Restart the container |
+
+Liveness doesn't check Postgres or Redis. If it did, a database outage would restart every healthy pod, which fixes
+nothing and makes recovery slower.
+
+### Alerts
+
+The rules are in [`alerts.yaml`](deploy/helm/classsync/files/alerts.yaml) and have
+[unit tests](deploy/monitoring/tests/alerts.test.yaml). I picked the thresholds for a small app. With real traffic,
+I'd adjust them to what is normal.
+
+| Alert | Fires when | Why this threshold |
+| --- | --- | --- |
+| `ClassSyncHighErrorRate` | over 5% of requests are 5xx for 2 minutes | Normal is 0%. 5% means real users are affected, and 2 minutes skips a short blip. Ignored below 0.1 requests per second, where one failure is a big percentage |
+| `ClassSyncHighLatency` | p95 is over 500 ms for 5 minutes | Reads normally take a few milliseconds, and half a second is where the calendar starts to feel slow. Slow is less urgent than broken, so it waits longer |
+| `ClassSyncImportFailed` | any import fails in the last 10 minutes | Should never happen, so one is enough. Files with mistakes in them don't count, because only the user can fix those |
+| `ClassSyncBackendRestarting` | more than 2 restarts in 15 minutes | One restart can be a one-off. Three is a loop |
+
+[`docs/runbook.md`](docs/runbook.md) has three failure drills with what really happened.
+
+### AWS
+
+[`infra/terraform`](infra/terraform) describes how this would run on AWS: a VPC over two zones, EKS, RDS for PostgreSQL,
+ElastiCache for Redis and ECR. It has **never been applied**, because that would cost money. CI checks it with
+`terraform fmt`, `validate` and `tflint`.
+
+### CI/CD
+
+Every push also lints the chart, tests the alert rules, checks the Terraform, and installs everything on a new kind
+cluster with the same `up.sh`. On `main`, if all of that passes, the images go to GitHub Container Registry tagged with
+the commit.
+
 ## Project layout
 
 ```
 backend/    Spring Boot API: auth, course, imports, admin, common, config
 frontend/   React app and its nginx config
 e2e/        Playwright tests
+deploy/     Helm chart, kind and monitoring settings, alert tests
+infra/      Terraform for AWS
+scripts/    Create and delete the cluster, load test, failure drills
+docs/       Runbook and screenshots
 ```
