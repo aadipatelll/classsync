@@ -74,3 +74,103 @@ jobs:
           path: |
             e2e/playwright-report
             e2e/test-results
+
+  infrastructure:
+    name: Helm, alert rule and script checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v5
+        with:
+          version: v4.3.3
+      - run: helm lint --strict deploy/helm/classsync
+      # Lint alone does not fill in the production values, so render those as well.
+      - run: |
+          helm template classsync deploy/helm/classsync -f deploy/helm/classsync/values-prod.yaml \
+            --set backend.image.tag=test --set frontend.image.tag=test --set ingress.host=example.com \
+            --set database.url=jdbc:postgresql://db/classsync --set cache.host=redis > /dev/null
+      - run: |
+          docker run --rm -v "$PWD/deploy:/deploy" --entrypoint promtool prom/prometheus:v3.5.0 \
+            test rules /deploy/monitoring/tests/alerts.test.yaml
+      - run: shellcheck -x scripts/*.sh
+
+  terraform:
+    name: Terraform checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: infra/terraform
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.17.3
+      - uses: terraform-linters/setup-tflint@v6
+        with:
+          tflint_version: v0.66.0
+      - run: terraform fmt -check -recursive
+      # No backend and no AWS credentials, so this job cannot create anything.
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate
+      - run: tflint --init
+        env:
+          GITHUB_TOKEN: ${{ github.token }} # raises the download rate limit
+      - run: tflint --recursive --call-module-type=all --config "$PWD/.tflint.hcl"
+
+  kubernetes:
+    name: Kubernetes smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v5
+        with:
+          version: v4.3.3
+      - uses: helm/kind-action@v1
+        with:
+          version: v0.33.0
+          install_only: true
+      # The same script as on a laptop, so the script is tested too.
+      - run: scripts/up.sh
+      - run: scripts/smoke-test.sh
+      - name: Show what went wrong
+        if: failure()
+        run: |
+          kubectl get pods -A -o wide
+          kubectl -n classsync describe pods
+          kubectl -n classsync logs -l app.kubernetes.io/part-of=classsync --tail 100 --prefix
+
+  images:
+    name: Publish images
+    # Only code on main that passed every other job.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [backend, frontend, e2e, infrastructure, terraform, kubernetes]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        image: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }} # made for this run only, so there is no key to store
+      - uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.image }}
+          push: true
+          # Deployments use the commit tag. "latest" is only for convenience.
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/classsync-${{ matrix.image }}:${{ github.sha }}
+            ghcr.io/${{ github.repository_owner }}/classsync-${{ matrix.image }}:latest
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,scope=${{ matrix.image }},mode=max
