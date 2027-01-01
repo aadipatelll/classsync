@@ -34,6 +34,17 @@ spec:
           labelSelector:
             matchLabels: {{- include "classsync.selector" $ctx | nindent 14 }}
       terminationGracePeriodSeconds: 45
+      {{- if .Values.postgres.enabled }}
+      # On the first install everything starts at once. Without this, the API would crash until PostgreSQL is up.
+      initContainers:
+        - name: wait-for-postgres
+          image: {{ .Values.postgres.image }}
+          command: [sh, -c, "until pg_isready -q -h {{ .Release.Name }}-postgres; do sleep 1; done"]
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }
+          securityContext: {{- include "classsync.containerSecurity" . | nindent 12 }}
+      {{- end }}
       containers:
         - name: classsync-backend
           image: {{ include "classsync.image" .Values.backend.image }}
