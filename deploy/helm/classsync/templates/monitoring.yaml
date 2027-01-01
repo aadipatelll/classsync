@@ -1,0 +1,34 @@
+{{- if .Values.monitoring.enabled }}
+# Tells Prometheus which pods to read metrics from, and how often.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ .Release.Name }}-backend
+  labels: {{- include "classsync.labels" (dict "root" . "component" "monitoring") | nindent 4 }}
+spec:
+  selector:
+    matchLabels: {{- include "classsync.selector" (dict "root" . "component" "backend") | nindent 6 }}
+  endpoints:
+    - port: http
+      path: /actuator/prometheus
+      interval: {{ .Values.monitoring.scrapeInterval }}
+---
+# files/alerts.yaml is a normal Prometheus rule file, so promtool can test it without Helm.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ .Release.Name }}-alerts
+  labels: {{- include "classsync.labels" (dict "root" . "component" "monitoring") | nindent 4 }}
+spec: {{- .Files.Get "files/alerts.yaml" | nindent 2 }}
+---
+# Grafana loads every ConfigMap that has this label.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-dashboard
+  labels:
+    {{- include "classsync.labels" (dict "root" . "component" "monitoring") | nindent 4 }}
+    grafana_dashboard: "1"
+data:
+  classsync.json: |- {{- .Files.Get "files/dashboard.json" | nindent 4 }}
+{{- end }}

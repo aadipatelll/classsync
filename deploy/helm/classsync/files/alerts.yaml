@@ -1,0 +1,55 @@
+# A normal Prometheus rule file. The tests are in deploy/monitoring/tests/alerts.test.yaml.
+# "for" is how long the condition must hold before the alert fires, so one bad moment does not page anyone.
+groups:
+  - name: classsync
+    rules:
+      - alert: ClassSyncHighErrorRate
+        # Share of requests answered with a 5xx, over all replicas. The second part ignores near-idle periods, where
+        # a single failed request would already be a large percentage.
+        expr: |
+          sum(rate(http_server_requests_seconds_count{application="classsync", uri!~"/actuator.*", status=~"5.."}[2m]))
+            / sum(rate(http_server_requests_seconds_count{application="classsync", uri!~"/actuator.*"}[2m])) > 0.05
+          and
+          sum(rate(http_server_requests_seconds_count{application="classsync", uri!~"/actuator.*"}[2m])) > 0.1
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of API requests are failing"
+          description: More than 5% of requests returned a 5xx for 2 minutes. Check PostgreSQL first.
+          runbook_url: https://github.com/aadipatelll/classsync/blob/main/docs/runbook.md
+
+      - alert: ClassSyncHighLatency
+        expr: |
+          histogram_quantile(0.95, sum by (le) (
+            rate(http_server_requests_seconds_bucket{application="classsync", uri!~"/actuator.*"}[2m]))) > 0.5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "p95 latency is {{ $value | humanizeDuration }}"
+          description: The slowest 5% of requests have taken over 500 ms for 5 minutes.
+          runbook_url: https://github.com/aadipatelll/classsync/blob/main/docs/runbook.md
+
+      - alert: ClassSyncImportFailed
+        # A file with mistakes in it (reason "invalid_file") is the user's to fix, so it does not alert.
+        expr: |
+          sum by (reason) (
+            increase(classsync_import_jobs_failed_total{application="classsync", reason!="invalid_file"}[10m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "A CSV import failed ({{ $labels.reason }})"
+          description: An import failed for a reason that is not the user's file. Search the API logs for its jobId.
+          runbook_url: https://github.com/aadipatelll/classsync/blob/main/docs/runbook.md
+
+      - alert: ClassSyncBackendRestarting
+        # From kube-state-metrics, which reports what Kubernetes knows about each pod.
+        expr: |
+          increase(kube_pod_container_status_restarts_total{container="classsync-backend"}[15m]) > 2
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.pod }} keeps restarting"
+          description: The container restarted about 3 times or more in 15 minutes. Look at kubectl logs --previous.
+          runbook_url: https://github.com/aadipatelll/classsync/blob/main/docs/runbook.md

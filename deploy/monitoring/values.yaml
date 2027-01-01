@@ -1,0 +1,44 @@
+# kube-prometheus-stack, cut down to what ClassSync uses so that it fits on a laptop.
+defaultRules:
+  create: false # about 100 rules for running Kubernetes itself
+nodeExporter: { enabled: false }
+kubeApiServer: { enabled: false }
+kubelet: { enabled: false }
+kubeControllerManager: { enabled: false }
+kubeScheduler: { enabled: false }
+kubeProxy: { enabled: false }
+kubeEtcd: { enabled: false }
+coreDns: { enabled: false }
+
+prometheus:
+  ingress: { enabled: true, ingressClassName: traefik, hosts: [prometheus.localhost] }
+  prometheusSpec:
+    scrapeInterval: 10s
+    evaluationInterval: 10s
+    retention: 12h
+    # Read ServiceMonitors and rules from any Helm release, not only this one.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    resources:
+      requests: { cpu: 100m, memory: 256Mi }
+      limits: { memory: 768Mi }
+
+alertmanager:
+  # Groups and silences alerts. No receiver is set up, so nothing is sent. Slack or e-mail would go here.
+  ingress: { enabled: true, ingressClassName: traefik, hosts: [alertmanager.localhost] }
+  alertmanagerSpec:
+    resources:
+      requests: { cpu: 10m, memory: 32Mi }
+      limits: { memory: 128Mi }
+
+grafana:
+  adminPassword: admin-local # local only: the cluster is reachable from this computer only
+  defaultDashboardsEnabled: false
+  ingress: { enabled: true, ingressClassName: traefik, hosts: [grafana.localhost] }
+  grafana.ini:
+    auth.anonymous: { enabled: true, org_role: Viewer }
+  sidecar:
+    dashboards: { searchNamespace: ALL } # finds the dashboard ConfigMap in the app's namespace
+  resources:
+    requests: { cpu: 50m, memory: 192Mi }
+    limits: { memory: 512Mi }

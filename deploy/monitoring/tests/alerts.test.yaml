@@ -1,0 +1,86 @@
+# Run from the repo root:
+#   docker run --rm -v "${PWD}/deploy:/deploy" --entrypoint promtool prom/prometheus:v3.5.0 \
+#     test rules /deploy/monitoring/tests/alerts.test.yaml
+rule_files:
+  - /deploy/helm/classsync/files/alerts.yaml
+evaluation_interval: 30s
+
+tests:
+  - name: 10% errors fire, but only after 2 minutes
+    interval: 30s
+    input_series:
+      - series: 'http_server_requests_seconds_count{application="classsync", uri="/api/me", status="200"}'
+        values: 0+270x20
+      - series: 'http_server_requests_seconds_count{application="classsync", uri="/api/me", status="500"}'
+        values: 0+30x20
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="ClassSyncHighErrorRate", alertstate="pending"})
+        eval_time: 1m
+        exp_samples: [{ value: 1 }]
+      - expr: count(ALERTS{alertname="ClassSyncHighErrorRate", alertstate="firing"})
+        eval_time: 5m
+        exp_samples: [{ value: 1 }]
+
+  - name: 2% errors stay quiet
+    interval: 30s
+    input_series:
+      - series: 'http_server_requests_seconds_count{application="classsync", uri="/api/me", status="200"}'
+        values: 0+294x20
+      - series: 'http_server_requests_seconds_count{application="classsync", uri="/api/me", status="500"}'
+        values: 0+6x20
+    alert_rule_test: [{ alertname: ClassSyncHighErrorRate, eval_time: 8m, exp_alerts: [] }]
+
+  - name: one error while nearly idle stays quiet
+    interval: 30s
+    input_series:
+      - series: 'http_server_requests_seconds_count{application="classsync", uri="/api/me", status="500"}'
+        values: 0 0 1 1 1 1 1 1 1 1 1 1 1 1 1
+    alert_rule_test: [{ alertname: ClassSyncHighErrorRate, eval_time: 4m, exp_alerts: [] }]
+
+  - name: slow requests fire after 5 minutes, fast ones do not
+    interval: 30s
+    input_series:
+      - series: 'http_server_requests_seconds_bucket{application="classsync", uri="/api/me", le="0.5"}'
+        values: 0+80x30
+      - series: 'http_server_requests_seconds_bucket{application="classsync", uri="/api/me", le="1"}'
+        values: 0+100x30
+      - series: 'http_server_requests_seconds_bucket{application="classsync", uri="/api/me", le="+Inf"}'
+        values: 0+100x30
+    alert_rule_test: [{ alertname: ClassSyncHighLatency, eval_time: 4m, exp_alerts: [] }]
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="ClassSyncHighLatency", alertstate="firing"})
+        eval_time: 10m
+        exp_samples: [{ value: 1 }]
+
+  - name: fast requests stay quiet
+    interval: 30s
+    input_series:
+      - series: 'http_server_requests_seconds_bucket{application="classsync", uri="/api/me", le="0.5"}'
+        values: 0+99x30
+      - series: 'http_server_requests_seconds_bucket{application="classsync", uri="/api/me", le="+Inf"}'
+        values: 0+100x30
+    alert_rule_test: [{ alertname: ClassSyncHighLatency, eval_time: 12m, exp_alerts: [] }]
+
+  - name: one crashed import fires, an invalid file does not
+    interval: 30s
+    input_series:
+      - series: 'classsync_import_jobs_failed_total{application="classsync", reason="error"}'
+        values: 0 0 1 1 1 1 1 1 1 1
+      - series: 'classsync_import_jobs_failed_total{application="classsync", reason="invalid_file"}'
+        values: 0 0 5 5 5 5 5 5 5 5
+    promql_expr_test:
+      - expr: count by (reason) (ALERTS{alertname="ClassSyncImportFailed", alertstate="firing"})
+        eval_time: 3m
+        exp_samples: [{ labels: '{reason="error"}', value: 1 }]
+
+  - name: four restarts fire, one does not
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_restarts_total{container="classsync-backend", pod="crashing"}'
+        values: 0 0 1 1 2 2 3 3 4 4 4 4 4 4 4 4
+      - series: 'kube_pod_container_status_restarts_total{container="classsync-backend", pod="restarted-once"}'
+        values: 0 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+    promql_expr_test:
+      - expr: count by (pod) (ALERTS{alertname="ClassSyncBackendRestarting", alertstate="firing"})
+        eval_time: 15m
+        exp_samples: [{ labels: '{pod="crashing"}', value: 1 }]
