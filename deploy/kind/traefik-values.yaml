@@ -7,7 +7,8 @@ ports:
   web:
     hostPort: 80
 service:
-  type: ClusterIP # kind has no cloud load balancer
+  spec:
+    type: ClusterIP # kind has no cloud load balancer
 providers:
   kubernetesCRD:
     enabled: false # only standard Ingress objects are used
